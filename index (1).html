@@ -1,0 +1,246 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>시험공부 계획 생성기</title>
+<style>
+:root{--bg:#f6f7f9;--card:#fff;--tx:#1d2330;--mut:#6b7280;--line:#e1e4ea;--pri:#3563e9;--exam:#c0392b;--exambg:#fff0f0}
+@media (prefers-color-scheme:dark){:root{--bg:#14171d;--card:#1d2129;--tx:#e8eaf0;--mut:#9aa3b2;--line:#323846;--pri:#6d93ff;--exambg:#2d1d1f}}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--tx);font:15px/1.5 "Malgun Gothic","Apple SD Gothic Neo",system-ui,sans-serif}
+main{max-width:920px;margin:0 auto;padding:20px 14px 60px}
+h1{font-size:22px;margin:0 0 4px}h2{font-size:17px;margin:0 0 10px}
+.sub{color:var(--mut);margin:0 0 16px}
+section{background:var(--card);border:1px solid var(--line);border-radius:10px;padding:16px;margin-bottom:14px}
+.set{display:flex;flex-wrap:wrap;gap:12px}
+label{display:flex;flex-direction:column;font-size:13px;color:var(--mut);gap:3px}
+input{font:inherit;color:var(--tx);background:var(--bg);border:1px solid var(--line);border-radius:6px;padding:6px 8px;min-width:0}
+table{width:100%;border-collapse:collapse}
+th,td{padding:6px;border-bottom:1px solid var(--line);text-align:left;vertical-align:middle}
+th{font-size:13px;color:var(--mut);font-weight:600}
+td input{width:100%}
+button{font:inherit;cursor:pointer;border:1px solid var(--line);background:var(--card);color:var(--tx);border-radius:6px;padding:6px 12px}
+button.pri{background:var(--pri);border-color:var(--pri);color:#fff;font-weight:700}
+.bar{display:flex;gap:8px;margin-top:12px}
+.scroll{overflow-x:auto}
+#plan td:nth-child(1),#plan td:nth-child(2),#plan td:nth-child(4){white-space:nowrap;text-align:center}
+tr.exday{background:var(--exambg)}
+.chip{display:inline-block;margin:2px 4px 2px 0;padding:2px 8px;border-radius:5px;color:#111;font-size:14px}
+.chip.ex{background:var(--exam);color:#fff}
+.chip.off{background:var(--line);color:var(--mut)}
+.chip.off button{border:0;background:none;padding:0 0 0 6px;color:inherit}
+.warn{color:var(--exam);font-weight:600}
+.sum{margin:0 0 10px}
+pre{white-space:pre-wrap;margin:8px 0 0;color:var(--mut);font-size:13px}
+summary{cursor:pointer}
+</style>
+</head>
+<body>
+<main>
+<h1>시험공부 계획 생성기</h1>
+<p class="sub">시험일과 가중치(필요한 공부 시간)를 입력하면 날짜별로 어떤 과목을 공부할지 계획해 드립니다.</p>
+
+<section>
+  <h2>기본 설정</h2>
+  <div class="set">
+    <label>공부 시작일<input type="date" id="start"></label>
+    <label>하루 공부 가능 시간(시간)<input type="number" id="daily" min="0.5" max="24" step="0.5" value="6"></label>
+    <label>시험 당일 공부 가능 시간(시간)<input type="number" id="eday" min="0" max="24" step="0.5" value="0"></label>
+  </div>
+</section>
+
+<section>
+  <h2>공부 불가능한 날</h2>
+  <div class="set">
+    <label>시작일<input type="date" id="boff1"></label>
+    <label>종료일 (하루만이면 비워두기)<input type="date" id="boff2"></label>
+    <button type="button" id="addoff" style="align-self:flex-end">+ 추가</button>
+  </div>
+  <div id="offs" style="margin-top:10px"></div>
+</section>
+
+<section>
+  <h2>시험 목록</h2>
+  <div class="scroll">
+  <table>
+    <thead><tr><th>과목</th><th>시험일</th><th>가중치(필요 시간)</th><th></th></tr></thead>
+    <tbody id="rows"></tbody>
+  </table>
+  </div>
+  <div class="bar">
+    <button type="button" id="add">+ 시험 추가</button>
+    <button type="button" id="run" class="pri">계획 생성</button>
+  </div>
+</section>
+
+<section id="result" hidden>
+  <h2>날짜별 공부 계획</h2>
+  <div class="scroll">
+  <table id="plan">
+    <thead><tr><th>날짜</th><th>요일</th><th>공부할 과목</th><th>합계</th></tr></thead>
+    <tbody></tbody>
+  </table>
+  </div>
+  <h2 style="margin-top:18px">과목별 요약</h2>
+  <div id="summary"></div>
+  <details><summary>알고리즘 진행 과정</summary><pre id="log"></pre></details>
+</section>
+</main>
+
+<script>
+const $ = s => document.querySelector(s);
+const DAY = 864e5;
+const dn = s => Date.parse(s + 'T00:00:00Z') / DAY;               // 'yyyy-mm-dd' -> 일 수
+const ds = n => new Date(n * DAY).toISOString().slice(0, 10);      // 일 수 -> 'yyyy-mm-dd'
+const WD = ['일', '월', '화', '수', '목', '금', '토'];
+const fmt = m => m % 60 === 0 ? m / 60 + '시간' : m < 60 ? m + '분' : Math.floor(m / 60) + '시간 ' + m % 60 + '분';
+const el = (tag, cls, txt) => { const e = document.createElement(tag); if (cls) e.className = cls; if (txt != null) e.textContent = txt; return e; };
+
+/* ---------- 알고리즘 ---------- */
+function schedule(ex, start, daily, eday, off) {
+  const s = [...ex].sort((a, b) => a.date - b.date || b.need - a.need), log = [];
+  const n = s[s.length - 1].date - start + 1, examDays = new Set(s.map(e => e.date));
+  const free = Array.from({ length: n }, (_, i) => off.has(start + i) ? 0 : examDays.has(start + i) ? eday : daily);
+  const alloc = Array.from({ length: n }, () => new Map());
+  const lastIdx = e => Math.min(e.date - start - 1, n - 1);        // 시험 전날까지만 공부
+  const fill = (e, to) => {                                         // 가장 이른 빈 시간부터 채우기
+    let f = 0;
+    for (let d = 0; d <= to && e.rem > 0; d++) {
+      const t = Math.min(free[d], e.rem);
+      if (t <= 0) continue;
+      free[d] -= t; e.rem -= t; f += t;
+      alloc[d].set(e, (alloc[d].get(e) || 0) + t);
+    }
+    return f;
+  };
+  s.forEach((cur, i) => {
+    const dl = lastIdx(cur), isLast = i === s.length - 1;
+    if (cur.rem > 0) {                                              // 2단계 / 5단계
+      const f = fill(cur, dl);
+      log.push(`[${isLast ? 5 : 2}단계] ${cur.name}: ${fmt(f)} 배정 (시험일 ${ds(cur.date)})` + (cur.rem > 0 ? ` ※ ${fmt(cur.rem)} 부족!` : ''));
+    } else log.push(`[2단계] ${cur.name}: 이미 앞 단계에서 모두 배정됨`);
+    while (free.slice(0, dl + 1).some(x => x > 0)) {                // 3단계
+      const g = new Map();
+      s.slice(i + 1).forEach(e => { if (e.rem > 0) { if (!g.has(e.date)) g.set(e.date, []); g.get(e.date).push(e); } });
+      if (!g.size) break;
+      let best = null, bs = -1;
+      [...g.keys()].sort((a, b) => a - b).forEach(k => {
+        const sum = g.get(k).reduce((a, e) => a + e.rem, 0);
+        if (sum > bs) { bs = sum; best = g.get(k); }
+      });
+      best.sort((a, b) => b.rem - a.rem);
+      const parts = [];
+      best.forEach(e => { const f = fill(e, Math.min(dl, lastIdx(e))); if (f) parts.push(`${e.name} ${fmt(f)}`); });
+      log.push(`[3단계] ${cur.name} 마감 전 남는 시간 → ${ds(best[0].date)} 시험 묶음(가중치 합 ${fmt(bs)}): ${parts.join(', ') || '배정 없음'}`);
+    }
+  });
+  return { s, alloc, log, n };
+}
+
+/* ---------- UI ---------- */
+const offs = new Set();   // 공부 불가능한 날짜('yyyy-mm-dd')
+function renderOffs() {
+  const box = $('#offs'); box.innerHTML = '';
+  const ranges = [];
+  [...offs].map(dn).sort((a, b) => a - b).forEach(x => {
+    const r = ranges[ranges.length - 1];
+    if (r && x === r[1] + 1) r[1] = x; else ranges.push([x, x]);
+  });
+  if (!ranges.length) { box.append(el('span', 'sub', '등록된 날짜가 없습니다.')); return; }
+  ranges.forEach(([a, b]) => {
+    const c = el('span', 'chip off', a === b ? ds(a) : `${ds(a)} ~ ${ds(b)}`);
+    const x = el('button', '', '×'); x.type = 'button';
+    x.onclick = () => { for (let k = a; k <= b; k++) offs.delete(ds(k)); renderOffs(); };
+    c.append(x); box.append(c);
+  });
+}
+
+function addRow(name = '', date = '', hours = '') {
+  const tr = el('tr');
+  tr.innerHTML = '<td><input class="n" placeholder="과목"></td><td><input class="d" type="date"></td><td><input class="h" type="number" min="0.5" step="0.5"></td><td><button type="button">삭제</button></td>';
+  tr.querySelector('.n').value = name; tr.querySelector('.d').value = date; tr.querySelector('.h').value = hours;
+  tr.querySelector('button').onclick = () => tr.remove();
+  $('#rows').append(tr);
+}
+
+function generate() {
+  try {
+    const startStr = $('#start').value;
+    if (!startStr) throw '공부 시작일을 입력하세요.';
+    const start = dn(startStr);
+    const daily = Math.round(parseFloat($('#daily').value) * 60), eday = Math.round(parseFloat($('#eday').value || 0) * 60);
+    if (!(daily > 0)) throw '하루 공부 가능 시간을 입력하세요.';
+    const ex = [...document.querySelectorAll('#rows tr')].map((tr, i) => {
+      const name = tr.querySelector('.n').value.trim(), d = tr.querySelector('.d').value, h = parseFloat(tr.querySelector('.h').value);
+      if (!name) throw `${i + 1}번째 시험의 과목명을 입력하세요.`;
+      if (!d) throw `${name}의 시험일을 입력하세요.`;
+      if (!(h > 0)) throw `${name}의 가중치는 0보다 커야 합니다.`;
+      if (dn(d) <= start) throw `${name}의 시험일은 공부 시작일 이후여야 합니다.`;
+      const need = Math.round(h * 60);
+      return { name, date: dn(d), need, rem: need, color: `hsl(${(i * 47) % 360} 75% 82%)` };
+    });
+    if (!ex.length) throw '시험을 1개 이상 입력하세요.';
+    try { localStorage.setItem('examPlanner', JSON.stringify({ startStr, daily: $('#daily').value, eday: $('#eday').value, rows: ex.map(e => [e.name, ds(e.date), e.need / 60]), offs: [...offs] })); } catch (_) {}
+    const off = new Set([...offs].map(dn));
+    render(schedule(ex, start, daily, eday, off), start, off);
+  } catch (e) { alert(typeof e === 'string' ? e : '입력을 확인하세요.'); }
+}
+
+function render({ s, alloc, log, n }, start, off) {
+  const tb = $('#plan tbody'); tb.innerHTML = '';
+  const total = new Map(), first = new Map(), last = new Map();
+  for (let d = 0; d < n; d++) {
+    const day = start + d, tr = el('tr'), cell = el('td'); let sum = 0;
+    if (off.has(day)) cell.append(el('span', 'chip off', '공부 불가'));
+    alloc[d].forEach((m, e) => {
+      cell.append(el('span', 'chip', `${e.name} ${fmt(m)}`)); cell.lastChild.style.background = e.color;
+      sum += m; total.set(e, (total.get(e) || 0) + m);
+      if (!first.has(e)) first.set(e, day); last.set(e, day);
+    });
+    s.filter(e => e.date === day).forEach(e => { cell.append(el('span', 'chip ex', `[시험] ${e.name}`)); tr.className = 'exday'; });
+    if (!cell.childNodes.length) cell.textContent = '-';
+    tr.append(el('td', '', ds(day)), el('td', '', WD[new Date(day * DAY).getUTCDay()]), cell, el('td', '', sum ? fmt(sum) : '-'));
+    tb.append(tr);
+  }
+  const sm = $('#summary'); sm.innerHTML = '';
+  s.forEach(e => {
+    const got = total.get(e) || 0, p = el('p', 'sum');
+    p.textContent = `■ ${e.name} (시험일 ${ds(e.date)}) — 필요 ${fmt(e.need)} / 배정 ${fmt(got)}` + (got ? ` / 공부 기간 ${ds(first.get(e))} ~ ${ds(last.get(e))}` : '');
+    if (e.rem > 0) p.append(el('div', 'warn', `⚠ ${fmt(e.rem)} 부족합니다. 하루 공부 시간을 늘리거나 가중치를 조정하세요.`));
+    sm.append(p);
+  });
+  $('#log').textContent = log.join('\n');
+  $('#result').hidden = false;
+  $('#result').scrollIntoView({ behavior: 'smooth' });
+}
+
+/* ---------- 초기화 ---------- */
+(function init() {
+  const today = Math.floor(Date.now() / DAY);
+  let saved = null;
+  try { saved = JSON.parse(localStorage.getItem('examPlanner')); } catch (_) {}
+  if (saved && saved.rows && saved.rows.length) {
+    $('#start').value = saved.startStr; $('#daily').value = saved.daily; $('#eday').value = saved.eday;
+    saved.rows.forEach(r => addRow(...r));
+    (saved.offs || []).forEach(x => offs.add(x));
+  } else {
+    $('#start').value = ds(today);
+    [['국어', 6, 8], ['수학', 6, 12], ['영어', 8, 10], ['과학', 10, 14], ['역사', 10, 6]].forEach(([n, o, h]) => addRow(n, ds(today + o), h));
+  }
+})();
+renderOffs();
+$('#add').onclick = () => addRow();
+$('#addoff').onclick = () => {
+  const a = $('#boff1').value, b = $('#boff2').value || a;
+  if (!a) return alert('공부가 불가능한 날짜를 선택하세요.');
+  if (dn(b) < dn(a)) return alert('종료일은 시작일 이후여야 합니다.');
+  if (dn(b) - dn(a) > 366) return alert('범위가 너무 깁니다.');
+  for (let k = dn(a); k <= dn(b); k++) offs.add(ds(k));
+  $('#boff1').value = $('#boff2').value = '';
+  renderOffs();
+};
+$('#run').onclick = generate;
+</script>
+</body>
+</html>
